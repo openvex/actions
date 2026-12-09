@@ -1,0 +1,96 @@
+# SPDX-FileCopyrightText: Copyright 2026 The OpenVEX Authors
+# SPDX-License-Identifier: Apache-2.0
+
+# Reusable workflow that runs the vexflow triage process for a triage
+# repository (https://github.com/openvex/vexflow). Call it from a workflow in
+# the triage repository:
+#
+#   on:
+#     schedule:
+#       - cron: '17 6 * * *'
+#     issue_comment:
+#       types: [created]
+#     workflow_dispatch:
+#
+#   permissions: {}
+#
+#   jobs:
+#     vexflow:
+#       permissions:
+#         contents: read
+#         issues: write
+#         id-token: write
+#         attestations: write
+#       uses: openvex/actions/.github/workflows/triage.yaml@<commit> # vX.Y.Z
+#       with:
+#         repositories: '["myorg/project", "myorg/other"]'
+#
+# The VEX statements are signed in this workflow, so their sigstore
+# certificate names this workflow as the signer, whatever the triage
+# repository is. Always call it at the commit of a release or at its tag,
+# never at a branch: the ref is part of the identity verifiers pin.
+#
+# This workflow only runs a released vexflow binary. It never checks out or
+# runs anything from the repository calling it.
+
+name: vexflow triage
+
+on:
+  workflow_call:
+    inputs:
+      repositories:
+        description: >-
+          JSON list of the repositories to monitor, as org/name slugs. Their
+          triage issues are tracked in the repository calling this workflow.
+        type: string
+        required: true
+      branch:
+        description: Branch of the repositories to scan
+        type: string
+        required: false
+        default: main
+
+permissions: {}
+
+jobs:
+  update:
+    name: update ${{ matrix.repo }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # Run on schedules and manual triggers. On comments, only when they are
+    # a slash command in an issue (not in a pull request).
+    if: >-
+      github.event_name != 'issue_comment' ||
+      (github.event.issue.pull_request == null && startsWith(github.event.comment.body, '/'))
+
+    strategy:
+      fail-fast: false
+      matrix:
+        repo: ${{ fromJSON(inputs.repositories) }}
+
+    # Never run two updates of the same repository at once, overlapping runs
+    # would open duplicate triage issues.
+    concurrency:
+      group: vexflow-${{ github.repository }}-${{ matrix.repo }}
+      cancel-in-progress: false
+
+    permissions:
+      contents: read
+      issues: write # Open, comment and close the triage issues
+      id-token: write # Sign the VEX attestations with sigstore
+      attestations: write # Publish them to the attestations store of the triage repository
+
+    steps:
+      # Install the vexflow release this commit of the actions pins, verified
+      # against its SLSA provenance. The $/ syntax resolves to this
+      # repository at the same commit the workflow was called at.
+      - name: Install vexflow
+        uses: $/install/vexflow
+
+      - name: Update triage processes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ matrix.repo }}
+          BRANCH: ${{ inputs.branch }}
+        run: vexflow update --repo "$REPO" --branch "$BRANCH" --triage-repo "$GITHUB_REPOSITORY"
