@@ -2,14 +2,33 @@
 
 Actions and reusable workflows of the OpenVEX project.
 
+## Actions
+
+### install/vexflow
+
+Installs [vexflow](https://github.com/openvex/vexflow) in the runner. The
+binary is downloaded from the release and verified against the SLSA provenance
+published with it before it is put in the path, using the
+[download-and-verify](https://github.com/policylabs/actions) action and the
+SLSA Build Level 3 policy set.
+
+```yaml
+      - uses: openvex/actions/install/vexflow@<commit> # vX.Y.Z
+```
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `version` | `v0.0.5` | vexflow version to install. Releases before v0.0.5 do not verify |
+| `install-dir` | `$HOME/.openvex` | Path to install the binary |
+
 ## Reusable workflows
 
 ### vexflow triage
 
 [`.github/workflows/triage.yaml`](.github/workflows/triage.yaml) runs the
 [vexflow](https://github.com/openvex/vexflow) triage process for a triage
-repository. It installs a pinned vexflow release, verifies it against its SLSA
-provenance and updates the triage issues of the repositories it is given.
+repository. It installs vexflow with the `install/vexflow` action of the same
+commit and updates the triage issues of the repositories it is given.
 
 Call it from a workflow in the triage repository:
 
@@ -48,3 +67,10 @@ never at a branch.
 
 The workflow only runs a released vexflow binary. It never checks out or runs
 anything from the repository calling it.
+
+## Internal references
+
+The workflows and actions here refer to each other with GitHub's `$/`
+same-repository syntax, so they always run together at the commit the caller
+pinned. It needs an Actions runner on version 2.336.0 or newer and is not
+available in GitHub Enterprise Server.

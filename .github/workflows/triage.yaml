@@ -52,11 +52,6 @@ on:
 
 permissions: {}
 
-env:
-  # Release of vexflow that runs the triage. Pinned here so that a given
-  # commit of this workflow always runs the same, verified, vexflow.
-  VEXFLOW_VERSION: v0.0.5
-
 jobs:
   update:
     name: update ${{ matrix.repo }}
@@ -87,24 +82,11 @@ jobs:
       attestations: write # Publish them to the attestations store of the triage repository
 
     steps:
-      # Download the pinned vexflow release and verify it against the SLSA
-      # provenance published with it, using the SLSA Build Level 3 policy
-      # set: built by the release workflow of openvex/vexflow, from that
-      # repository, and attested by the SLSA attester workflow.
+      # Install the vexflow release this commit of the actions pins, verified
+      # against its SLSA provenance. The $/ syntax resolves to this
+      # repository at the same commit the workflow was called at.
       - name: Install vexflow
-        uses: policylabs/actions/install/download-and-verify@2f56fd66c5ef961f72bca3dbacbbfbd9acc717ee # v1.3.2
-        with:
-          tool: vexflow
-          version: ${{ env.VEXFLOW_VERSION }}
-          orgs: openvex
-          attestation-file: attestations.intoto.jsonl
-          policy: git+https://github.com/policylabs/policies@b4734ea025ac3d42a4ca78bec759aa72cebdb4a2#sets/slsa/slsa-build-3.json
-          context: |
-            builderId:https://github.com/openvex/vexflow/.github/workflows/release.yaml
-            buildType:https://slsa.dev/buildtypes/watcher/v1
-            buildPoint:git+https://github.com/openvex/vexflow
-          signers: |
-            sigstore(regexp)::https://token\.actions\.githubusercontent\.com::^https://github\.com/slsa-framework/actions/\.github/workflows/attest_actions\.yml@.*$
+        uses: $/install/vexflow
 
       - name: Update triage processes
         env:
