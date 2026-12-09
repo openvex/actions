@@ -13,7 +13,7 @@ inputs:
   version:
     description: 'vexflow version to install. Releases before v0.0.5 do not verify.'
     required: false
-    default: 'v0.0.5'
+    default: 'v0.0.6'
   install-dir:
     description: 'Path to install the binary'
     required: false
