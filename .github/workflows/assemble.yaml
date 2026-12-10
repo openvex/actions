@@ -1,0 +1,166 @@
+# SPDX-FileCopyrightText: Copyright 2026 The OpenVEX Authors
+# SPDX-License-Identifier: Apache-2.0
+
+# Reusable workflow that assembles the VEX data of a commit with vexflow
+# (https://github.com/openvex/vexflow) and signs it. Call it from the release
+# workflow of a project whose vulnerabilities are triaged in a vexflow triage
+# repository:
+#
+#   jobs:
+#     vex:
+#       needs: [release, provenance]
+#       permissions:
+#         contents: read
+#         id-token: write
+#       uses: openvex/actions/.github/workflows/assemble.yaml@<commit> # vX.Y.Z
+#       with:
+#         triage-repository: myorg/.vexflow
+#         manifest-artifact: slsa-attestations
+#         manifest-signers: |
+#           sigstore(regexp)::https://token\.actions\.githubusercontent\.com::^https://github\.com/slsa-framework/actions/\.github/workflows/attest_actions\.yml@.*$
+#
+# The result is an OpenVEX document with the statements that apply to the
+# commit, wrapped in an in-toto attestation and signed: a sigstore bundle
+# uploaded as an artifact of the run. Its subjects are the commit and all
+# the artifacts the manifests say were built from it.
+#
+# The attestation is signed in this workflow, so its sigstore certificate
+# names this workflow as the signer and the calling repository as its
+# source. Always call it at the commit of a release or at its tag, never at a
+# branch: the ref is part of the identity verifiers pin.
+#
+# This workflow only runs a released vexflow binary. It never runs anything
+# from the repository calling it: the code is cloned to be scanned.
+
+name: vexflow assemble
+
+on:
+  workflow_call:
+    inputs:
+      triage-repository:
+        description: >-
+          Triage repository of the project, as an org/name slug. Defaults to
+          the .vexflow repository of the owner of the calling repository.
+        type: string
+        required: false
+        default: ''
+      branch:
+        description: Branch the commit is in, the one triaged in the triage repository
+        type: string
+        required: false
+        default: main
+      commit:
+        description: >-
+          Full hash of the commit to assemble the VEX data for. Defaults to
+          the commit the calling workflow runs for.
+        type: string
+        required: false
+        default: ''
+      manifest-artifact:
+        description: >-
+          Name of an artifact of this workflow run holding the manifests:
+          the files of SLSA provenance attestations that tell which
+          artifacts were built from the commit. Without it the attestation
+          is only about the commit.
+        type: string
+        required: false
+        default: ''
+      manifest-signers:
+        description: >-
+          Identities trusted to sign the manifests, one identity spec per
+          line. Required with manifest-artifact: unverified manifests are
+          not read.
+        type: string
+        required: false
+        default: ''
+      artifact-name:
+        description: Name of the artifact to upload the signed attestation as
+        type: string
+        required: false
+        default: openvex-attestation
+    outputs:
+      artifact-name:
+        description: Name of the artifact holding the signed attestation, a file named openvex.sigstore.json
+        value: ${{ inputs.artifact-name }}
+
+permissions: {}
+
+jobs:
+  assemble:
+    name: assemble VEX data
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    permissions:
+      contents: read # Clone the repository to scan it
+      id-token: write # Sign the VEX attestation with sigstore
+
+    steps:
+      # Install the vexflow release this commit of the actions pins, verified
+      # against its SLSA provenance. The $/ syntax resolves to this
+      # repository at the same commit the workflow was called at.
+      - name: Install vexflow
+        uses: $/install/vexflow
+
+      - name: Download the manifests
+        if: inputs.manifest-artifact != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.manifest-artifact }}
+          path: ${{ runner.temp }}/manifests
+
+      - name: Assemble and sign the VEX data
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TRIAGE_REPOSITORY: ${{ inputs.triage-repository }}
+          BRANCH: ${{ inputs.branch }}
+          COMMIT: ${{ inputs.commit }}
+          MANIFEST_ARTIFACT: ${{ inputs.manifest-artifact }}
+          MANIFEST_SIGNERS: ${{ inputs.manifest-signers }}
+          MANIFESTS_DIR: ${{ runner.temp }}/manifests
+          OUT_DIR: ${{ runner.temp }}/openvex
+        run: |
+          set -euo pipefail
+
+          args=(
+            --repo "${GITHUB_REPOSITORY}"
+            --branch "${BRANCH}"
+            --triage-repo "${TRIAGE_REPOSITORY:-${GITHUB_REPOSITORY_OWNER}/.vexflow}"
+            --commit "${COMMIT:-${GITHUB_SHA}}"
+          )
+
+          if [[ -n "${MANIFEST_ARTIFACT}" ]]; then
+            # Manifests add subjects to a signed attestation: never read
+            # them without checking who signed them.
+            signers=0
+            while IFS= read -r signer; do
+              [[ -z "${signer//[[:space:]]/}" ]] && continue
+              args+=(--manifest-signer "${signer}")
+              signers=$((signers + 1))
+            done <<< "${MANIFEST_SIGNERS}"
+            if [[ "${signers}" -eq 0 ]]; then
+              echo "::error::manifest-artifact is set but manifest-signers is empty"
+              exit 1
+            fi
+
+            manifests=0
+            while IFS= read -r -d '' file; do
+              args+=(--manifest "${file}")
+              manifests=$((manifests + 1))
+            done < <(find "${MANIFESTS_DIR}" -type f -print0 | sort -z)
+            if [[ "${manifests}" -eq 0 ]]; then
+              echo "::error::no files found in the ${MANIFEST_ARTIFACT} artifact"
+              exit 1
+            fi
+          fi
+
+          mkdir -p "${OUT_DIR}"
+          vexflow assemble "${args[@]}" --sign --out "${OUT_DIR}/openvex.sigstore.json"
+
+      - name: Upload the signed attestation
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: ${{ runner.temp }}/openvex/openvex.sigstore.json
+          if-no-files-found: error
