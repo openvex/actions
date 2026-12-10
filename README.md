@@ -18,7 +18,7 @@ SLSA Build Level 3 policy set.
 
 | Input | Default | Description |
 | --- | --- | --- |
-| `version` | `v0.0.5` | vexflow version to install. Releases before v0.0.5 do not verify |
+| `version` | `v0.0.7` | vexflow version to install. Releases before v0.0.5 do not verify, the assemble workflow needs v0.0.7 or later |
 | `install-dir` | `$HOME/.openvex` | Path to install the binary |
 
 ## Reusable workflows
